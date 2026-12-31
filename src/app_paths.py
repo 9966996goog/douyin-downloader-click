@@ -62,7 +62,24 @@ class AppHomeSelectionCancelled(RuntimeError):
 def _pointer_paths(
     exe_dir: Path, environ: dict | None, injected: bool
 ) -> list[Path]:
-    """记住用户选择的位置文件：优先 exe 旁边，写不了才用 APPDATA。"""
+    """记住选择的位置文件：exe 旁边、上一级、APPDATA 都认。
+
+    界面版和命令行版共用同一份选择：一个版本选好后，另一个
+    版本从 APPDATA 共享记录（或上一级的位置文件）就能认到
+    同一个文件夹，不用再选一次。
+    """
+    paths = [exe_dir / POINTER_NAME, exe_dir.parent / POINTER_NAME]
+    env = environ if environ is not None else (os.environ if not injected else {})
+    appdata = env.get("APPDATA") if env else None
+    if appdata:
+        paths.append(Path(appdata) / APP_FOLDER_NAME / POINTER_NAME)
+    return paths
+
+
+def _pointer_write_paths(
+    exe_dir: Path, environ: dict | None, injected: bool
+) -> list[Path]:
+    """写选择的位置：exe 旁边一份，APPDATA 共享记录一份。"""
     paths = [exe_dir / POINTER_NAME]
     env = environ if environ is not None else (os.environ if not injected else {})
     appdata = env.get("APPDATA") if env else None
@@ -97,15 +114,16 @@ def _read_saved_home(
 def _save_home_pointer(
     exe_dir: Path, home: Path, environ: dict | None, injected: bool
 ) -> Path | None:
-    """把选择写到 exe 旁边的小文件里，下次启动直接认它。"""
-    for pointer in _pointer_paths(exe_dir, environ, injected):
+    """把选择写到 exe 旁边和 APPDATA 共享记录，下次直接认。"""
+    written = None
+    for pointer in _pointer_write_paths(exe_dir, environ, injected):
         try:
             pointer.parent.mkdir(parents=True, exist_ok=True)
             pointer.write_text(str(home) + "\n", encoding="utf-8-sig")
-            return pointer
+            written = written or pointer
         except OSError:
             continue
-    return None
+    return written
 
 
 def normalize_selected_home(selected: Path | str) -> Path:
