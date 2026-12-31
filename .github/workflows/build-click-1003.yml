@@ -64,8 +64,9 @@ jobs:
           if (Test-Path $clickHome) { Remove-Item $clickHome -Recurse -Force }
           if (Test-Path $mainHome) { Remove-Item $mainHome -Recurse -Force }
           # 模拟用户把原文件夹放在别的盘：第一次启动选它，
-          # 这里预置选择记录（exe 旁边的位置文件），冒烟测试
-          # 不弹选择框；桌面不该再被自动生成点击版文件夹。
+          # 这里把选择记录预置到 APPDATA（只写 APPDATA），
+          # 冒烟测试不弹选择框；桌面不该被自动生成点击版文件夹，
+          # exe 旁边也不该生成位置 txt。
           $chosenHome = Join-Path $env:RUNNER_TEMP "chosen\抖音下载器点击版"
           if (Test-Path $chosenHome) { Remove-Item $chosenHome -Recurse -Force }
           # 预置用户实测的坑：点击版已有空 Cookie 设置（旧版打开
@@ -79,7 +80,9 @@ jobs:
           New-Item -ItemType Directory -Force $downloadDir | Out-Null
           $exeInDownloads = Join-Path $downloadDir "抖音下载器-v1003点击版.exe"
           Copy-Item "dist/抖音下载器-v1003点击版.exe" $exeInDownloads -Force
-          $chosenHome | Set-Content (Join-Path $downloadDir "抖音下载器点击版-文件夹位置.txt") -Encoding UTF8
+          $appdataPointerDir = Join-Path $env:APPDATA "抖音下载器点击版"
+          New-Item -ItemType Directory -Force $appdataPointerDir | Out-Null
+          $chosenHome | Set-Content (Join-Path $appdataPointerDir "抖音下载器点击版-文件夹位置.txt") -Encoding UTF8
           $proc = Start-Process -FilePath $exeInDownloads -PassThru
           Start-Sleep -Seconds 12
           if ($proc.HasExited) {
@@ -88,6 +91,8 @@ jobs:
             throw "exe 启动后自己退出了，退出码 $($proc.ExitCode)"
           }
           if (Test-Path (Join-Path $downloadDir "Volume")) { throw "exe 旁边不该再有 Volume" }
+          if (Test-Path (Join-Path $downloadDir "抖音下载器点击版-文件夹位置.txt")) { throw "exe 旁边不该生成位置 txt" }
+          if (Test-Path (Join-Path $desktop "抖音下载器点击版-文件夹位置.txt")) { throw "桌面不该生成位置 txt" }
           if (Test-Path $clickHome) { throw "不该再在桌面自动生成「抖音下载器点击版」文件夹" }
           $volume = Join-Path $chosenHome "Volume"
           if (-not (Test-Path $volume)) { throw "所选文件夹里没有 Volume" }
