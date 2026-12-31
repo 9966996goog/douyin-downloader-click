@@ -3,8 +3,11 @@
 
 Volume（设置含 Cookie、下载记录、缓存、默认下载）放在用户
 选的「抖音下载器点击版」文件夹里，可以是原先已有的那个，
-也可以选它的上一级。程序不再自己在桌面生成文件夹；选择记在
-exe 旁边的小文件里，下次启动直接认，文件夹被移动后重新选。
+也可以选它的上一级。程序不再自己在桌面生成文件夹；选择记录
+只写 APPDATA，不在 exe 旁边生成「抖音下载器点击版-文件夹
+位置.txt」（exe 放桌面桌面也干净），下次启动直接认，exe 换
+位置也认，文件夹被移动后重新选。读取兼容 exe 旁边/上一级
+的旧位置文件（只读不写）。
 跟主聊天版的「抖音下载器」完全分开，不能选主聊天版文件夹。
 
 只要点击版自己的 Cookie 还没填好（空的、或者有内容但没有
@@ -62,30 +65,39 @@ class AppHomeSelectionCancelled(RuntimeError):
 def _pointer_paths(
     exe_dir: Path, environ: dict | None, injected: bool
 ) -> list[Path]:
-    """记住选择的位置文件：exe 旁边、上一级、APPDATA 都认。
+    """读选择记录的位置：APPDATA 优先，兼容 exe 旁边/上一级旧文件。
 
-    界面版和命令行版共用同一份选择：一个版本选好后，另一个
-    版本从 APPDATA 共享记录（或上一级的位置文件）就能认到
-    同一个文件夹，不用再选一次。
+    旧位置文件只读不写——新版绝不在 exe 旁边生成位置 txt。
+    exe 换位置后靠 APPDATA 记录仍认所选文件夹。
     """
-    paths = [exe_dir / POINTER_NAME, exe_dir.parent / POINTER_NAME]
+    paths: list[Path] = []
     env = environ if environ is not None else (os.environ if not injected else {})
     appdata = env.get("APPDATA") if env else None
     if appdata:
         paths.append(Path(appdata) / APP_FOLDER_NAME / POINTER_NAME)
+    paths.append(exe_dir / POINTER_NAME)
+    paths.append(exe_dir.parent / POINTER_NAME)
     return paths
 
 
 def _pointer_write_paths(
     exe_dir: Path, environ: dict | None, injected: bool
 ) -> list[Path]:
-    """写选择的位置：exe 旁边一份，APPDATA 共享记录一份。"""
-    paths = [exe_dir / POINTER_NAME]
+    """写选择的位置：只写 APPDATA，exe 旁边不生成任何 txt。"""
     env = environ if environ is not None else (os.environ if not injected else {})
     appdata = env.get("APPDATA") if env else None
     if appdata:
-        paths.append(Path(appdata) / APP_FOLDER_NAME / POINTER_NAME)
-    return paths
+        return [Path(appdata) / APP_FOLDER_NAME / POINTER_NAME]
+    userprofile = env.get("USERPROFILE") if env else None
+    if userprofile:
+        return [
+            Path(userprofile)
+            / "AppData"
+            / "Roaming"
+            / APP_FOLDER_NAME
+            / POINTER_NAME
+        ]
+    return []
 
 
 def _read_saved_home(
@@ -114,7 +126,7 @@ def _read_saved_home(
 def _save_home_pointer(
     exe_dir: Path, home: Path, environ: dict | None, injected: bool
 ) -> Path | None:
-    """把选择写到 exe 旁边和 APPDATA 共享记录，下次直接认。"""
+    """把选择只写到 APPDATA 记录，下次直接认，exe 旁边不生成 txt。"""
     written = None
     for pointer in _pointer_write_paths(exe_dir, environ, injected):
         try:
@@ -227,8 +239,9 @@ def app_home(
 ) -> Path:
     """程序生成文件的家目录：用户第一次启动时自己选的文件夹。
 
-    选择记在 exe 旁边的「抖音下载器点击版-文件夹位置.txt」里，
-    下次启动直接用；记的文件夹被移动/删除了，就重新让用户选。
+    选择只记在 APPDATA 里，exe 旁边不生成位置 txt；下次启动
+    直接用，exe 换位置也认；记的文件夹被移动/删除了，就重新
+    让用户选。读取兼容 exe 旁边/上一级的旧位置文件。
     取消选择时抛 AppHomeSelectionCancelled，绝不在桌面自动生成。
     exe_dir / desktop / user_home / environ / chooser /
     selected_home 可注入（测试用）。源码直接跑时返回仓库根目录。
@@ -271,8 +284,7 @@ def app_home(
         if home is not None:
             try:
                 home = _prepare_home(home)
-                # 刷新位置记录：exe 旁边的记录过期、靠 APPDATA
-                # 找到时，把 exe 旁边那份也更新成当前选择。
+                # 刷新 APPDATA 记录（旧位置文件只读不写）
                 remember = True
             except OSError:
                 home = None
