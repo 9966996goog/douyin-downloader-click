@@ -70,6 +70,36 @@ def test_first_launch_choose_existing_folder_and_remember(tmp_path):
     ) == existing
 
 
+def test_shared_appdata_record_recognised_by_other_version(tmp_path):
+    """界面版选好后，命令行版（exe 在别处）从共享记录认同一文件夹。"""
+    desktop = tmp_path / "Desktop"
+    appdata = tmp_path / "AppData" / "Roaming"
+    existing = tmp_path / "D盘" / "抖音" / "抖音下载器点击版"
+    write_settings(existing / "Volume", "sessionid_ss=shared-cookie")
+    gui_exe_dir = tmp_path / "D盘" / "抖音"
+    home = app_home(
+        exe_dir=gui_exe_dir,
+        desktop=desktop,
+        environ={"APPDATA": str(appdata)},
+        chooser=lambda _d: existing,
+    )
+    assert home == existing
+
+    console_exe_dir = tmp_path / "别处" / "命令行版"
+    console_exe_dir.mkdir(parents=True)
+
+    def forbidden_chooser(_initial_dir):
+        raise AssertionError("已有共享记录时不该再让用户选")
+
+    assert app_home(
+        exe_dir=console_exe_dir,
+        desktop=desktop,
+        environ={"APPDATA": str(appdata)},
+        chooser=forbidden_chooser,
+    ) == existing
+    assert not (desktop / "抖音下载器点击版").exists()
+
+
 def test_first_launch_can_choose_parent_of_existing_folder(tmp_path):
     desktop = tmp_path / "Desktop"
     parent = tmp_path / "D盘" / "抖音"
