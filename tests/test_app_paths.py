@@ -50,24 +50,39 @@ def test_first_launch_choose_existing_folder_and_remember(tmp_path):
         calls.append(initial_dir)
         return existing
 
-    home = app_home(exe_dir=exe_dir, desktop=desktop, chooser=chooser)
+    appdata = tmp_path / "AppData" / "Roaming"
+    env = {"APPDATA": str(appdata)}
+    home = app_home(
+        exe_dir=exe_dir, desktop=desktop, environ=env, chooser=chooser
+    )
     assert home == existing
     assert calls == [exe_dir]
     # 桌面没有被自动生成文件夹，原记录原样还在
     assert not (desktop / "抖音下载器点击版").exists()
     assert read_cookie(home / "Volume") == "sessionid_ss=d-cookie"
     assert (home / "Volume" / "DouK-Downloader.db").read_bytes() == b"d-records"
-    # 选择记在 exe 旁边
-    pointer = exe_dir / "抖音下载器点击版-文件夹位置.txt"
+    # 选择只记在 APPDATA，exe 旁边不生成位置 txt
+    pointer = (
+        appdata / "抖音下载器点击版" / "抖音下载器点击版-文件夹位置.txt"
+    )
     assert pointer.read_text(encoding="utf-8-sig").strip() == str(existing)
+    assert not (exe_dir / "抖音下载器点击版-文件夹位置.txt").exists()
 
-    # 第二次启动不再弹选择框
+    # 第二次启动不再弹选择框；exe 换位置靠 APPDATA 也认
     def forbidden_chooser(_initial_dir):
         raise AssertionError("第二次启动不该再让用户选")
 
     assert app_home(
-        exe_dir=exe_dir, desktop=desktop, chooser=forbidden_chooser
+        exe_dir=exe_dir, desktop=desktop, environ=env,
+        chooser=forbidden_chooser,
     ) == existing
+    moved_exe_dir = tmp_path / "别处"
+    moved_exe_dir.mkdir()
+    assert app_home(
+        exe_dir=moved_exe_dir, desktop=desktop, environ=env,
+        chooser=forbidden_chooser,
+    ) == existing
+    assert list(moved_exe_dir.iterdir()) == []
 
 
 def test_shared_appdata_record_recognised_by_other_version(tmp_path):
@@ -98,6 +113,9 @@ def test_shared_appdata_record_recognised_by_other_version(tmp_path):
         chooser=forbidden_chooser,
     ) == existing
     assert not (desktop / "抖音下载器点击版").exists()
+    # 两个 exe 旁边都不生成位置 txt
+    assert not (gui_exe_dir / "抖音下载器点击版-文件夹位置.txt").exists()
+    assert list(console_exe_dir.iterdir()) == []
 
 
 def test_first_launch_can_choose_parent_of_existing_folder(tmp_path):
@@ -148,15 +166,58 @@ def test_saved_folder_moved_asks_again(tmp_path):
     desktop = tmp_path / "Desktop"
     exe_dir = tmp_path / "D盘" / "抖音"
     exe_dir.mkdir(parents=True)
-    pointer = exe_dir / "抖音下载器点击版-文件夹位置.txt"
-    pointer.write_text(str(tmp_path / "已经搬走的旧位置"), encoding="utf-8")
+    # 旧版在 exe 旁边留的位置文件指向已搬走的文件夹：兼容读，
+    # 认不出就重新选；新记录只写 APPDATA，旧文件不改写
+    legacy = exe_dir / "抖音下载器点击版-文件夹位置.txt"
+    legacy.write_text(str(tmp_path / "已经搬走的旧位置"), encoding="utf-8")
     existing = exe_dir / "抖音下载器点击版"
     write_settings(existing / "Volume", "sessionid_ss=moved-cookie")
+    appdata = tmp_path / "AppData" / "Roaming"
+    env = {"APPDATA": str(appdata)}
 
     home = app_home(
-        exe_dir=exe_dir, desktop=desktop, chooser=lambda _d: existing
+        exe_dir=exe_dir, desktop=desktop, environ=env,
+        chooser=lambda _d: existing,
     )
     assert home == existing
+    assert legacy.read_text(encoding="utf-8-sig").strip() == str(
+        tmp_path / "已经搬走的旧位置"
+    )
+    pointer = (
+        appdata / "抖音下载器点击版" / "抖音下载器点击版-文件夹位置.txt"
+    )
+    assert pointer.read_text(encoding="utf-8-sig").strip() == str(existing)
+    # 下次靠 APPDATA 认（优先于旧文件），不再弹选择框
+    assert app_home(
+        exe_dir=exe_dir, desktop=desktop, environ=env,
+        chooser=lambda _d: (_ for _ in ()).throw(AssertionError("不该选")),
+    ) == existing
+
+
+def test_legacy_pointer_beside_exe_read_but_not_written(tmp_path):
+    """exe 在桌面、旁边有旧位置文件：能读到选择，但不改写它，
+    也不在桌面新增任何东西，新记录写 APPDATA。"""
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir(parents=True)
+    existing = tmp_path / "D盘" / "抖音下载器点击版"
+    write_settings(existing / "Volume", "sessionid_ss=legacy-cookie")
+    legacy = desktop / "抖音下载器点击版-文件夹位置.txt"
+    legacy.write_text(str(existing) + "\n", encoding="utf-8-sig")
+    appdata = tmp_path / "AppData" / "Roaming"
+    home = app_home(
+        exe_dir=desktop,
+        desktop=desktop,
+        environ={"APPDATA": str(appdata)},
+        chooser=lambda _d: (_ for _ in ()).throw(AssertionError("不该选")),
+    )
+    assert home == existing
+    assert legacy.read_text(encoding="utf-8-sig").strip() == str(existing)
+    assert [p.name for p in desktop.iterdir()] == [
+        "抖音下载器点击版-文件夹位置.txt"
+    ]
+    pointer = (
+        appdata / "抖音下载器点击版" / "抖音下载器点击版-文件夹位置.txt"
+    )
     assert pointer.read_text(encoding="utf-8-sig").strip() == str(existing)
 
 
