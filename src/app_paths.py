@@ -1,12 +1,11 @@
 # -*- coding: utf-8 -*-
-"""程序文件放哪：点击版自己一个桌面「抖音下载器点击版」文件夹。
+"""程序文件放哪：第一次启动由用户自己选择文件夹。
 
-不管 exe 放在桌面、「下载」文件夹还是别处，Volume（设置含
-Cookie、下载记录、缓存、默认下载）永远用桌面上这一个文件夹，
-跟主聊天版的桌面「抖音下载器」完全分开，免得两个程序共用
-一套文件互串。桌面位置先问 Windows 本身（桌面可能被
-OneDrive 等重定向），问不到再退到用户目录下的 Desktop，
-再不行才退回 exe 旁边，保证打得开。
+Volume（设置含 Cookie、下载记录、缓存、默认下载）放在用户
+选的「抖音下载器点击版」文件夹里，可以是原先已有的那个，
+也可以选它的上一级。程序不再自己在桌面生成文件夹；选择记在
+exe 旁边的小文件里，下次启动直接认，文件夹被移动后重新选。
+跟主聊天版的「抖音下载器」完全分开，不能选主聊天版文件夹。
 
 只要点击版自己的 Cookie 还没填好（空的、或者有内容但没有
 sessionid_ss 登录标记），每次启动都去主聊天版文件夹和点击版
@@ -29,12 +28,13 @@ from pathlib import Path
 
 APP_FOLDER_NAME = "抖音下载器点击版"
 DIAGNOSTIC_NAME = "Cookie诊断日志.txt"
+POINTER_NAME = "抖音下载器点击版-文件夹位置.txt"
 
 # 主聊天版的文件夹：点击版 Cookie 没填好时，从里面只读
 # 抄一份 Cookie 过来；平时绝不写它、也不拿它来运行。
 _MAIN_FOLDER_NAME = "抖音下载器"
 
-# 旧位置的文件夹，搬进桌面文件夹，旧配置不丢。
+# 旧位置的文件夹，搬进用户选的文件夹，旧配置不丢。
 _LEGACY_FOLDERS = ("Volume", "static", "locale")
 
 # 散在外面的文件夹先认一认是不是本程序的，别把用户别的东西搬走。
@@ -55,17 +55,166 @@ _last_desktop_candidates: list[Path] = []
 _last_cookie_result: dict | None = None
 
 
+class AppHomeSelectionCancelled(RuntimeError):
+    """第一次启动时用户取消选择文件夹：不自动生成任何文件夹。"""
+
+
+def _pointer_paths(
+    exe_dir: Path, environ: dict | None, injected: bool
+) -> list[Path]:
+    """记住用户选择的位置文件：优先 exe 旁边，写不了才用 APPDATA。"""
+    paths = [exe_dir / POINTER_NAME]
+    env = environ if environ is not None else (os.environ if not injected else {})
+    appdata = env.get("APPDATA") if env else None
+    if appdata:
+        paths.append(Path(appdata) / APP_FOLDER_NAME / POINTER_NAME)
+    return paths
+
+
+def _read_saved_home(
+    exe_dir: Path, environ: dict | None, injected: bool
+) -> Path | None:
+    """读上次选择的文件夹；不存在/已被移动就返回 None 重新选。"""
+    for pointer in _pointer_paths(exe_dir, environ, injected):
+        try:
+            raw = pointer.read_text(encoding="utf-8-sig").strip().strip('"')
+        except OSError:
+            continue
+        if not raw:
+            continue
+        home = Path(raw).expanduser()
+        if not home.is_absolute():
+            home = exe_dir / home
+        try:
+            home = home.resolve()
+        except OSError:
+            continue
+        if home.is_dir() and home.name != _MAIN_FOLDER_NAME:
+            return home
+    return None
+
+
+def _save_home_pointer(
+    exe_dir: Path, home: Path, environ: dict | None, injected: bool
+) -> Path | None:
+    """把选择写到 exe 旁边的小文件里，下次启动直接认它。"""
+    for pointer in _pointer_paths(exe_dir, environ, injected):
+        try:
+            pointer.parent.mkdir(parents=True, exist_ok=True)
+            pointer.write_text(str(home) + "\n", encoding="utf-8-sig")
+            return pointer
+        except OSError:
+            continue
+    return None
+
+
+def normalize_selected_home(selected: Path | str) -> Path:
+    """把用户在选择框里选的文件夹，认成点击版的家目录。
+
+    - 选原先那个「抖音下载器点击版」文件夹：直接用它；
+    - 选它的上一级（里面已有这个文件夹）：用里面的那个；
+    - 选里面已有 Volume 的文件夹：直接用它，不另建；
+    - 选到 Volume 本身：用它的上一级；
+    - 选其他位置：在所选位置里面用/建「抖音下载器点击版」。
+    主聊天版「抖音下载器」文件夹不能选，免得两套文件串在一起。
+    """
+    path = Path(selected).expanduser()
+    try:
+        path = path.resolve()
+    except OSError:
+        pass
+    if path.name == _MAIN_FOLDER_NAME:
+        raise ValueError(
+            "这是主聊天版的「抖音下载器」文件夹，不能选它。"
+            "请选择原先的「抖音下载器点击版」文件夹，或它的上一级。"
+        )
+    if path.name == "Volume":
+        path = path.parent
+        if path.name == _MAIN_FOLDER_NAME:
+            raise ValueError(
+                "这是主聊天版的「抖音下载器」文件夹，不能选它。"
+                "请选择原先的「抖音下载器点击版」文件夹，或它的上一级。"
+            )
+        return path
+    if path.name == APP_FOLDER_NAME:
+        return path
+    nested = path / APP_FOLDER_NAME
+    if nested.is_dir():
+        return nested
+    if (path / "Volume").is_dir():
+        return path
+    return nested
+
+
+def _prepare_home(home: Path) -> Path:
+    """建好所选文件夹并确认能写；不能写就报错让用户重选。"""
+    home.mkdir(parents=True, exist_ok=True)
+    probe = home / ".抖音下载器-写入测试.tmp"
+    try:
+        probe.write_text("ok", encoding="utf-8")
+    finally:
+        try:
+            probe.unlink()
+        except OSError:
+            pass
+    return home
+
+
+def _default_chooser(initial_dir: Path) -> Path | None:
+    """第一次启动的选择框：先说清选什么，再让用户选文件夹。"""
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        messagebox.showinfo(
+            "第一次启动：选择文件夹",
+            "请选择原先那个「抖音下载器点击版」文件夹，"
+            "选它的上一级也可以。\n\n"
+            "程序不会再自己在桌面生成文件夹；"
+            "选好后会记住，下次直接用这个文件夹。",
+            parent=root,
+        )
+        chosen = filedialog.askdirectory(
+            parent=root,
+            title="选择「抖音下载器点击版」文件夹，或它的上一级",
+            initialdir=str(initial_dir),
+            mustexist=True,
+        )
+    finally:
+        root.destroy()
+    return Path(chosen) if chosen else None
+
+
+def _show_selection_warning(message: str) -> None:
+    import tkinter as tk
+    from tkinter import messagebox
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        messagebox.showwarning("这个文件夹不能用", message, parent=root)
+    finally:
+        root.destroy()
+
+
 def app_home(
     exe_dir: Path | None = None,
     desktop: Path | None = None,
     user_home: Path | None = None,
     environ: dict | None = None,
+    chooser=None,
+    selected_home: Path | str | None = None,
 ) -> Path:
-    """程序生成文件的家目录：桌面「抖音下载器点击版」文件夹。
+    """程序生成文件的家目录：用户第一次启动时自己选的文件夹。
 
-    exe_dir / desktop / user_home / environ 可注入（测试用）；
-    不传时按真实 exe 位置和 Windows 真桌面解析。源码直接跑
-    时返回仓库根目录。
+    选择记在 exe 旁边的「抖音下载器点击版-文件夹位置.txt」里，
+    下次启动直接用；记的文件夹被移动/删除了，就重新让用户选。
+    取消选择时抛 AppHomeSelectionCancelled，绝不在桌面自动生成。
+    exe_dir / desktop / user_home / environ / chooser /
+    selected_home 可注入（测试用）。源码直接跑时返回仓库根目录。
+    桌面位置只用来找旧 Cookie，不再决定家目录放哪。
     """
     global _cached_home, _last_exe_dir, _last_desktop_candidates
     global _last_cookie_result
@@ -74,6 +223,8 @@ def app_home(
         or desktop is not None
         or user_home is not None
         or environ is not None
+        or chooser is not None
+        or selected_home is not None
     )
     if not injected:
         if not getattr(sys, "frozen", False):
@@ -82,42 +233,65 @@ def app_home(
             return _cached_home
     if exe_dir is None:
         exe_dir = Path(sys.executable).resolve().parent
+    exe_dir = Path(exe_dir)
     desktop_candidates = _desktop_candidates(
         desktop, user_home, environ, injected
     )
 
-    # 桌面候选里先挑真实存在的那个建点击版文件夹：KnownFolder
-    # 解析失败/指到不存在的位置时，用户目录或 OneDrive 下的
-    # 真桌面优先，免得点击版文件夹建到没人看得见的地方。
-    ordered_desktops = [d for d in desktop_candidates if d.is_dir()] + [
-        d for d in desktop_candidates if not d.is_dir()
-    ]
-    candidates = [d / APP_FOLDER_NAME for d in ordered_desktops]
-    # 桌面拿不到/建不了时的老办法：exe 旁边的「抖音下载器点击版」，
-    # exe 本身就在这个文件夹里就用它自己。
-    candidates.append(
-        exe_dir if exe_dir.name == APP_FOLDER_NAME else exe_dir / APP_FOLDER_NAME
-    )
+    home: Path | None = None
+    remember = False
+    if selected_home is not None:
+        home = Path(selected_home).expanduser()
+        if home.name == _MAIN_FOLDER_NAME:
+            raise ValueError("不能把主聊天版「抖音下载器」文件夹选作点击版文件夹。")
+        if home.name == "Volume":
+            home = home.parent
+        home = _prepare_home(home)
+        remember = True
+    else:
+        home = _read_saved_home(exe_dir, environ, injected)
+        if home is not None:
+            try:
+                home = _prepare_home(home)
+                # 刷新位置记录：exe 旁边的记录过期、靠 APPDATA
+                # 找到时，把 exe 旁边那份也更新成当前选择。
+                remember = True
+            except OSError:
+                home = None
+        if home is None:
+            interactive = chooser is None and not injected
+            while True:
+                if chooser is not None:
+                    chosen = chooser(exe_dir)
+                elif interactive:
+                    chosen = _default_chooser(exe_dir)
+                else:
+                    chosen = None
+                if not chosen:
+                    raise AppHomeSelectionCancelled(
+                        "没有选择文件夹，程序没有在桌面自动生成文件夹。"
+                    )
+                try:
+                    home = _prepare_home(normalize_selected_home(chosen))
+                    break
+                except (ValueError, OSError) as error:
+                    if not interactive:
+                        raise
+                    _show_selection_warning(
+                        f"{error}\n\n请重新选择一个能写入的文件夹。"
+                    )
+            remember = True
 
-    for home in candidates:
-        try:
-            home.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            continue
-        # 迁移失败也不能让程序打不开，里面每一步都自己兜底。
-        result = _migrate_old_settings(exe_dir, desktop_candidates, home)
-        _last_exe_dir = exe_dir
-        _last_desktop_candidates = desktop_candidates
-        _last_cookie_result = result
-        if not injected:
-            _cached_home = home
-        return home
-    # 连文件夹都建不了（极少见）：退回 exe 旁边，至少能打开。
+    if remember:
+        _save_home_pointer(exe_dir, home, environ, injected)
+    # 迁移/补 Cookie 失败也不能让程序打不开，里面每一步都自己兜底。
+    result = _migrate_old_settings(exe_dir, desktop_candidates, home)
     _last_exe_dir = exe_dir
     _last_desktop_candidates = desktop_candidates
+    _last_cookie_result = result
     if not injected:
-        _cached_home = exe_dir
-    return exe_dir
+        _cached_home = home
+    return home
 
 
 def last_cookie_result() -> dict | None:
@@ -377,6 +551,7 @@ def _cookie_sources(
         candidates.append(old_home / "Volume" / "settings.json")
         candidates.append(old_home / "settings.json")
     for desktop in desktop_candidates:
+        candidates.append(desktop / APP_FOLDER_NAME / "Volume" / "settings.json")
         candidates.append(desktop / _MAIN_FOLDER_NAME / "Volume" / "settings.json")
         candidates.append(desktop / _MAIN_FOLDER_NAME / "settings.json")
         candidates.append(desktop / "Volume" / "settings.json")

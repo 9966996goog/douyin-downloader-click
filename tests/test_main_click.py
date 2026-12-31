@@ -835,7 +835,7 @@ def test_disabled_saved_account_download_one_enables_it(monkeypatch):
 
 
 def test_build_label_and_manual_recover_cookie(monkeypatch):
-    assert main_click.BUILD_LABEL == "12月15日优化版"
+    assert main_click.BUILD_LABEL == "12月31日选文件夹版"
     calls = []
 
     def recoverer():
@@ -852,7 +852,7 @@ def test_build_label_and_manual_recover_cookie(monkeypatch):
     try:
         _status, seen = wait_event(core, "ready")
         logs = [payload for kind, payload in seen if kind == "log"]
-        assert any("12月15日优化版" in line for line in logs)
+        assert any("12月31日选文件夹版" in line for line in logs)
         checked_before = app.checked_settings
         logs = submit_and_wait(
             core, "自动找回 Cookie", core.job_recover_cookie

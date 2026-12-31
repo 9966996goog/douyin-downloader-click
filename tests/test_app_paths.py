@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""点击版文件位置测试：自己一个桌面「抖音下载器点击版」文件夹。
+"""点击版文件位置测试：第一次启动由用户选择文件夹。
 
-exe 放哪都认桌面那一个，跟主聊天版的「抖音下载器」完全分开；
+选原先的「抖音下载器点击版」或它的上一级，之后记住选择，
+不在桌面自动生成；跟主聊天版的「抖音下载器」完全分开；
 点击版 Cookie 为空时每次启动都从主聊天版/旧位置只补 Cookie
 （不抄记录、不抄下载目录）；点击版已有 Cookie 绝不覆盖；
 点击版旧版在 exe 旁边生成的 Volume 能迁过去且不丢记录。
@@ -13,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.app_paths import app_home
+from src.app_paths import AppHomeSelectionCancelled, app_home
 
 
 def write_settings(volume: Path, cookie: str, **extra) -> None:
@@ -32,18 +33,117 @@ def read_cookie(volume: Path) -> str:
     return read_settings(volume).get("cookie", "")
 
 
-def test_exe_anywhere_uses_own_desktop_folder(tmp_path):
-    desktop = tmp_path / "OneDrive" / "桌面"
-    exe_dir = tmp_path / "下载" / "随便一个地方"
+def test_first_launch_choose_existing_folder_and_remember(tmp_path):
+    """用户实测场景：exe 和原文件夹都在 D 盘，第一次选原文件夹，
+    不在 C 盘桌面生成，下次直接认记住的选择。"""
+    desktop = tmp_path / "C盘" / "Desktop"
+    desktop.mkdir(parents=True)
+    d_drive = tmp_path / "D盘" / "抖音"
+    exe_dir = d_drive
+    existing = d_drive / "抖音下载器点击版"
+    write_settings(existing / "Volume", "sessionid_ss=d-cookie", root="")
+    (existing / "Volume" / "DouK-Downloader.db").write_bytes(b"d-records")
+
+    calls = []
+
+    def chooser(initial_dir):
+        calls.append(initial_dir)
+        return existing
+
+    home = app_home(exe_dir=exe_dir, desktop=desktop, chooser=chooser)
+    assert home == existing
+    assert calls == [exe_dir]
+    # 桌面没有被自动生成文件夹，原记录原样还在
+    assert not (desktop / "抖音下载器点击版").exists()
+    assert read_cookie(home / "Volume") == "sessionid_ss=d-cookie"
+    assert (home / "Volume" / "DouK-Downloader.db").read_bytes() == b"d-records"
+    # 选择记在 exe 旁边
+    pointer = exe_dir / "抖音下载器点击版-文件夹位置.txt"
+    assert pointer.read_text(encoding="utf-8-sig").strip() == str(existing)
+
+    # 第二次启动不再弹选择框
+    def forbidden_chooser(_initial_dir):
+        raise AssertionError("第二次启动不该再让用户选")
+
+    assert app_home(
+        exe_dir=exe_dir, desktop=desktop, chooser=forbidden_chooser
+    ) == existing
+
+
+def test_first_launch_can_choose_parent_of_existing_folder(tmp_path):
+    desktop = tmp_path / "Desktop"
+    parent = tmp_path / "D盘" / "抖音"
+    exe_dir = parent
+    existing = parent / "抖音下载器点击版"
+    write_settings(existing / "Volume", "sessionid_ss=parent-cookie")
+
+    home = app_home(
+        exe_dir=exe_dir, desktop=desktop, chooser=lambda _d: parent
+    )
+    assert home == existing
+    assert not (desktop / "抖音下载器点击版").exists()
+
+
+def test_first_launch_choose_other_location_creates_inside_it(tmp_path):
+    desktop = tmp_path / "Desktop"
+    exe_dir = tmp_path / "下载"
     exe_dir.mkdir(parents=True)
-    home = app_home(exe_dir=exe_dir, desktop=desktop)
-    assert home == desktop / "抖音下载器点击版"
+    chosen_parent = tmp_path / "D盘" / "我的软件"
+    chosen_parent.mkdir(parents=True)
+
+    home = app_home(
+        exe_dir=exe_dir, desktop=desktop, chooser=lambda _d: chosen_parent
+    )
+    assert home == chosen_parent / "抖音下载器点击版"
     assert home.is_dir()
-    # exe 旁边不新建 Volume，也不新建任何程序文件夹
-    assert not (exe_dir / "Volume").exists()
+    assert not (desktop / "抖音下载器点击版").exists()
+
+
+def test_cancel_selection_creates_nothing(tmp_path):
+    import pytest
+
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    exe_dir = tmp_path / "D盘" / "抖音"
+    exe_dir.mkdir(parents=True)
+
+    with pytest.raises(AppHomeSelectionCancelled):
+        app_home(exe_dir=exe_dir, desktop=desktop, chooser=lambda _d: None)
+    assert not (desktop / "抖音下载器点击版").exists()
     assert not (exe_dir / "抖音下载器点击版").exists()
-    # 主聊天版文件夹不存在时不去创建它
-    assert not (desktop / "抖音下载器").exists()
+    assert not (exe_dir / "抖音下载器点击版-文件夹位置.txt").exists()
+
+
+def test_saved_folder_moved_asks_again(tmp_path):
+    desktop = tmp_path / "Desktop"
+    exe_dir = tmp_path / "D盘" / "抖音"
+    exe_dir.mkdir(parents=True)
+    pointer = exe_dir / "抖音下载器点击版-文件夹位置.txt"
+    pointer.write_text(str(tmp_path / "已经搬走的旧位置"), encoding="utf-8")
+    existing = exe_dir / "抖音下载器点击版"
+    write_settings(existing / "Volume", "sessionid_ss=moved-cookie")
+
+    home = app_home(
+        exe_dir=exe_dir, desktop=desktop, chooser=lambda _d: existing
+    )
+    assert home == existing
+    assert pointer.read_text(encoding="utf-8-sig").strip() == str(existing)
+
+
+def test_choose_main_folder_rejected(tmp_path):
+    import pytest
+
+    desktop = tmp_path / "Desktop"
+    exe_dir = tmp_path / "elsewhere"
+    exe_dir.mkdir(parents=True)
+    main_folder = desktop / "抖音下载器"
+    write_settings(main_folder / "Volume", "sessionid_ss=main-cookie")
+
+    with pytest.raises(ValueError):
+        app_home(
+            exe_dir=exe_dir, desktop=desktop, chooser=lambda _d: main_folder
+        )
+    assert not (desktop / "抖音下载器点击版").exists()
 
 
 def test_first_run_copies_only_cookie_from_main(tmp_path):
@@ -61,7 +161,11 @@ def test_first_run_copies_only_cookie_from_main(tmp_path):
     )
     (main_volume / "DouK-Downloader.db").write_bytes(b"main-db")
 
-    home = app_home(exe_dir=exe_dir, desktop=desktop)
+    home = app_home(
+        exe_dir=exe_dir,
+        desktop=desktop,
+        selected_home=desktop / "抖音下载器点击版",
+    )
     assert home == desktop / "抖音下载器点击版"
     # 只抄 Cookie：没有 root/folder_name，默认下载进自己文件夹
     assert read_settings(home / "Volume") == {
@@ -88,7 +192,11 @@ def test_existing_click_settings_never_overwritten(tmp_path):
         desktop / "抖音下载器" / "Volume", "sessionid_ss=main-cookie", cookie_tiktok="sessionid_ss=tk-cookie"
     )
 
-    home = app_home(exe_dir=exe_dir, desktop=desktop)
+    home = app_home(
+        exe_dir=exe_dir,
+        desktop=desktop,
+        selected_home=desktop / "抖音下载器点击版",
+    )
     assert home == desktop / "抖音下载器点击版"
     # 已有 Cookie 不覆盖，也不再去读主聊天版文件夹：
     # cookie_tiktok 空着也不补，主版用不到它
@@ -118,7 +226,11 @@ def test_empty_click_cookie_filled_from_main_on_later_run(tmp_path):
     )
     (main_volume / "DouK-Downloader.db").write_bytes(b"main-db")
 
-    home = app_home(exe_dir=exe_dir, desktop=desktop)
+    home = app_home(
+        exe_dir=exe_dir,
+        desktop=desktop,
+        selected_home=desktop / "抖音下载器点击版",
+    )
     data = read_settings(home / "Volume")
     assert data["cookie"] == {"sessionid_ss": "main-cookie"}
     assert data["cookie_tiktok"] == {"sessionid_ss": "tk-cookie"}
@@ -136,7 +248,11 @@ def test_main_without_cookie_keeps_empty_and_no_error(tmp_path):
     write_settings(desktop / "抖音下载器点击版" / "Volume", "", root="")
     write_settings(desktop / "抖音下载器" / "Volume", "", root="D:/主聊天下载")
 
-    home = app_home(exe_dir=exe_dir, desktop=desktop)
+    home = app_home(
+        exe_dir=exe_dir,
+        desktop=desktop,
+        selected_home=desktop / "抖音下载器点击版",
+    )
     assert read_cookie(home / "Volume") == ""
     assert read_settings(home / "Volume")["root"] == ""
 
@@ -154,7 +270,11 @@ def test_cookie_found_in_alternate_main_locations(tmp_path):
         json.dumps({"cookie": "sessionid_ss=root-cookie"}), encoding="utf-8"
     )
 
-    home = app_home(exe_dir=exe_dir, desktop=desktop)
+    home = app_home(
+        exe_dir=exe_dir,
+        desktop=desktop,
+        selected_home=desktop / "抖音下载器点击版",
+    )
     assert read_cookie(home / "Volume") == "sessionid_ss=root-cookie"
 
 
@@ -169,7 +289,11 @@ def test_old_volume_beside_exe_migrates(tmp_path):
     # 主聊天版也有 Cookie，但点击版自己的旧设置优先，不去抄它
     write_settings(desktop / "抖音下载器" / "Volume", "sessionid_ss=main-cookie")
 
-    home = app_home(exe_dir=exe_dir, desktop=desktop)
+    home = app_home(
+        exe_dir=exe_dir,
+        desktop=desktop,
+        selected_home=desktop / "抖音下载器点击版",
+    )
     assert home == desktop / "抖音下载器点击版"
     assert read_cookie(home / "Volume") == "sessionid_ss=old-cookie"
     assert (home / "Volume" / "DouK-Downloader.db").read_bytes() == b"records"
@@ -186,7 +310,11 @@ def test_exe_inside_main_folder_does_not_steal_it(tmp_path):
     write_settings(exe_dir / "Volume", "sessionid_ss=main-cookie", root="D:/主聊天下载")
     (exe_dir / "Volume" / "DouK-Downloader.db").write_bytes(b"main-db")
 
-    home = app_home(exe_dir=exe_dir, desktop=desktop)
+    home = app_home(
+        exe_dir=exe_dir,
+        desktop=desktop,
+        selected_home=desktop / "抖音下载器点击版",
+    )
     assert home == desktop / "抖音下载器点击版"
     # 只抄到 Cookie，主聊天版的 Volume 和记录没被搬走
     assert read_settings(home / "Volume") == {"cookie": "sessionid_ss=main-cookie"}
@@ -204,7 +332,11 @@ def test_cookie_carried_into_empty_click_settings(tmp_path):
     )
     write_settings(exe_dir / "Volume", "sessionid_ss=old-cookie")
 
-    home = app_home(exe_dir=exe_dir, desktop=desktop)
+    home = app_home(
+        exe_dir=exe_dir,
+        desktop=desktop,
+        selected_home=desktop / "抖音下载器点击版",
+    )
     assert read_cookie(home / "Volume") == "sessionid_ss=old-cookie"
     assert read_settings(home / "Volume")["folder_name"] == "Download"
 
@@ -228,6 +360,7 @@ def test_cookie_found_via_user_and_onedrive_desktop(tmp_path):
         desktop=tmp_path / "不存在的桌面",
         user_home=user_home,
         environ={"OneDrive": str(onedrive)},
+        selected_home=onedrive / "Desktop" / "抖音下载器点击版",
     )
     assert read_cookie(home / "Volume") == "sessionid_ss=onedrive-secret"
     diagnostic = (home / "Cookie诊断日志.txt").read_text(encoding="utf-8-sig")
@@ -250,7 +383,11 @@ def test_residual_click_cookie_without_session_is_replaced(tmp_path):
         "other=1; sessionid_ss=main-secret",
     )
 
-    home = app_home(exe_dir=exe_dir, desktop=desktop)
+    home = app_home(
+        exe_dir=exe_dir,
+        desktop=desktop,
+        selected_home=desktop / "抖音下载器点击版",
+    )
     data = read_settings(home / "Volume")
     assert data["cookie"] == "other=1; sessionid_ss=main-secret"
     assert data["root"] == "D:/点击版下载"
@@ -269,7 +406,11 @@ def test_gbk_encoded_main_settings_can_be_read(tmp_path):
     )
     (main_volume / "settings.json").write_bytes(payload.encode("gb18030"))
 
-    home = app_home(exe_dir=exe_dir, desktop=desktop)
+    home = app_home(
+        exe_dir=exe_dir,
+        desktop=desktop,
+        selected_home=desktop / "抖音下载器点击版",
+    )
     assert read_cookie(home / "Volume") == "sessionid_ss=gbk-secret"
 
 
@@ -286,7 +427,11 @@ def test_unreadable_click_settings_backed_up_before_fill(tmp_path):
         desktop / "抖音下载器" / "Volume", "sessionid_ss=main-secret"
     )
 
-    home = app_home(exe_dir=exe_dir, desktop=desktop)
+    home = app_home(
+        exe_dir=exe_dir,
+        desktop=desktop,
+        selected_home=desktop / "抖音下载器点击版",
+    )
     assert read_cookie(home / "Volume") == "sessionid_ss=main-secret"
     backups = list(click_volume.glob("settings.json.读不懂备份-*"))
     assert len(backups) == 1

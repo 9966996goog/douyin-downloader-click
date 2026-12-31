@@ -1,7 +1,7 @@
 from ..app_paths import app_home
 
-# 点击版自己一个桌面「抖音下载器点击版」文件夹：Volume（设置含
-# Cookie、下载记录、默认下载）都在里面，exe 放哪都用这一套
+# 用户第一次启动时选的「抖音下载器点击版」文件夹：Volume
+# （设置含 Cookie、下载记录、默认下载）都在里面
 ROOT = app_home()
 VOLUME = ROOT.joinpath("Volume")
 VOLUME.mkdir(parents=True, exist_ok=True)
