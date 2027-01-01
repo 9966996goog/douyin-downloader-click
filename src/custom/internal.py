@@ -1,6 +1,6 @@
 from ..app_paths import app_home
 
-# 用户第一次启动时选的「抖音下载器点击版」文件夹：Volume
+# 纯便携：家目录就是 exe 所在目录，Volume 就在 exe 旁边
 # （设置含 Cookie、下载记录、默认下载）都在里面
 ROOT = app_home()
 VOLUME = ROOT.joinpath("Volume")

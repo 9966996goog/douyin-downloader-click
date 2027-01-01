@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""点击版界面逻辑测试：菜单映射、粘贴解析、停止取消、设置保存。
+"""便携版界面逻辑测试：菜单映射、粘贴解析、停止取消、设置保存。
 
 用假 app / 假引擎，不连网络、不需要显示器。真实下载需要用户
 自己的 Cookie，由用户实测。
@@ -252,7 +252,7 @@ def submit_and_wait(core, title, factory):
 
 def test_download_page_only_account_link():
     # 直播、合集、文本文档读已删：下载页只剩粘贴主页链接，
-    # 点击版也没有这些任务函数
+    # 便携版也没有这些任务函数
     assert not hasattr(ClickCore, "job_live_link")
     assert not hasattr(ClickCore, "job_mix_link")
     assert not hasattr(ClickCore, "job_mix_saved")
@@ -835,7 +835,7 @@ def test_disabled_saved_account_download_one_enables_it(monkeypatch):
 
 
 def test_build_label_and_manual_recover_cookie(monkeypatch):
-    assert main_click.BUILD_LABEL == "12月31日选文件夹版"
+    assert main_click.BUILD_LABEL == "1月1日便携版"
     calls = []
 
     def recoverer():
@@ -852,7 +852,7 @@ def test_build_label_and_manual_recover_cookie(monkeypatch):
     try:
         _status, seen = wait_event(core, "ready")
         logs = [payload for kind, payload in seen if kind == "log"]
-        assert any("12月31日选文件夹版" in line for line in logs)
+        assert any("1月1日便携版" in line for line in logs)
         checked_before = app.checked_settings
         logs = submit_and_wait(
             core, "自动找回 Cookie", core.job_recover_cookie
@@ -1052,7 +1052,7 @@ def test_data_request_wait_moved_before_next_request(monkeypatch):
         assert sleeps == []  # 第一次请求不等
         API._mark_data_response()
         asyncio.run(API._pace_before_data_request())
-        assert len(sleeps) == 1 and 5.0 < sleeps[0] <= 6.0
+        assert len(sleeps) == 1 and 5.0 < sleeps[0] <= 6.0 + 1e-6  # 浮点误差容忍，避免误报重跑打包
     finally:
         API._last_data_response_at = 0.0
         API._next_data_delay = 0.0

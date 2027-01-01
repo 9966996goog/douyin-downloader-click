@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 
 def get_base_dir() -> Path:
     """
-    获取基础目录：用户第一次启动时选的「抖音下载器点击版」文件夹
+    获取基础目录：exe 所在目录（纯便携，Volume 在 exe 旁边）
     """
     from src.app_paths import app_home
 

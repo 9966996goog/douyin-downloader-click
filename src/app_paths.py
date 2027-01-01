@@ -1,24 +1,17 @@
 # -*- coding: utf-8 -*-
-"""程序文件放哪：第一次启动由用户自己选择文件夹。
+"""程序文件放哪：纯便携版，跟原作者 DouK-Downloader 一样。
 
-Volume（设置含 Cookie、下载记录、缓存、默认下载）放在用户
-选的「抖音下载器点击版」文件夹里，可以是原先已有的那个，
-也可以选它的上一级。程序不再自己在桌面生成文件夹；选择记录
-只写 APPDATA，不在 exe 旁边生成「抖音下载器点击版-文件夹
-位置.txt」（exe 放桌面桌面也干净），下次启动直接认，exe 换
-位置也认，文件夹被移动后重新选。读取兼容 exe 旁边/上一级
-的旧位置文件（只读不写）。
-跟主聊天版的「抖音下载器」完全分开，不能选主聊天版文件夹。
+家目录就是 exe 所在目录，Volume 文件夹就在 exe 旁边：
+设置（含 Cookie）、下载记录、缓存、默认下载全在 Volume 里。
+整个文件夹（exe + Volume）搬到哪都能用。第一次打开不选
+文件夹，不写 APPDATA，不生成文件夹位置 txt，也不在桌面
+（exe 不在桌面时）写任何东西。
 
-只要点击版自己的 Cookie 还没填好（空的、或者有内容但没有
-sessionid_ss 登录标记），每次启动都去主聊天版文件夹和点击版
-旧位置找现成 Cookie 补一份过来，免得用户重填；只补 Cookie，
-不抄下载记录、不抄下载目录设置。点击版已有带 sessionid_ss
-的 Cookie 时绝不覆盖。找的过程写一份诊断日志到点击版文件夹
-（只记路径和 Cookie 空/有/带不带登录标记，绝不记 Cookie
-值本身），再出问题用户能把诊断文件发回来定位。点击版之前
-在 exe 旁边生成过的旧 Volume 会搬/合并进来。源码直接跑
-（没打包）时用仓库根目录。
+exe 旁边已有 Volume 就直接用，数据不丢。没有 Volume 时在
+exe 旁边新建；若 APPDATA 里有旧版留下的选择记录指向旧家
+目录，只读地把旧 Volume 的 settings.json 和下载记录 db
+一次性拷过来（不覆盖已有、不删旧的），免得重填 Cookie。
+拷不到也不报错。源码直接跑（没打包）时用仓库根目录。
 """
 
 import json
@@ -32,20 +25,11 @@ from pathlib import Path
 APP_FOLDER_NAME = "抖音下载器点击版"
 DIAGNOSTIC_NAME = "Cookie诊断日志.txt"
 POINTER_NAME = "抖音下载器点击版-文件夹位置.txt"
+DB_NAME = "DouK-Downloader.db"
 
-# 主聊天版的文件夹：点击版 Cookie 没填好时，从里面只读
-# 抄一份 Cookie 过来；平时绝不写它、也不拿它来运行。
+# 旧版主文件夹：手动「自动找回 Cookie」时只读抄 Cookie，
+# 平时绝不写它、也不拿它来运行。
 _MAIN_FOLDER_NAME = "抖音下载器"
-
-# 旧位置的文件夹，搬进用户选的文件夹，旧配置不丢。
-_LEGACY_FOLDERS = ("Volume", "static", "locale")
-
-# 散在外面的文件夹先认一认是不是本程序的，别把用户别的东西搬走。
-_LEGACY_MARKERS = {
-    "Volume": ("settings.json", "DouK-Downloader.db"),
-    "static": ("images/DouK-Downloader.ico", "js/X-Bogus.js"),
-    "locale": ("zh_CN/LC_MESSAGES",),
-}
 
 # 原版判 Cookie 登录状态看的标记（src/module/cookie.py 的
 # STATE_KEY）：没有它就算有内容也是残缺的，下载会提示未登录。
@@ -58,52 +42,35 @@ _last_desktop_candidates: list[Path] = []
 _last_cookie_result: dict | None = None
 
 
-class AppHomeSelectionCancelled(RuntimeError):
-    """第一次启动时用户取消选择文件夹：不自动生成任何文件夹。"""
-
-
 def _pointer_paths(
     exe_dir: Path, environ: dict | None, injected: bool
 ) -> list[Path]:
-    """读选择记录的位置：APPDATA 优先，兼容 exe 旁边/上一级旧文件。
-
-    旧位置文件只读不写——新版绝不在 exe 旁边生成位置 txt。
-    exe 换位置后靠 APPDATA 记录仍认所选文件夹。
-    """
+    """旧版选择记录的位置，只读：APPDATA 优先，兼容 exe
+    旁边/上一级的旧位置文件。便携版绝不写这些位置。"""
     paths: list[Path] = []
     env = environ if environ is not None else (os.environ if not injected else {})
     appdata = env.get("APPDATA") if env else None
     if appdata:
         paths.append(Path(appdata) / APP_FOLDER_NAME / POINTER_NAME)
+    elif not injected:
+        userprofile = env.get("USERPROFILE") if env else None
+        if userprofile:
+            paths.append(
+                Path(userprofile)
+                / "AppData"
+                / "Roaming"
+                / APP_FOLDER_NAME
+                / POINTER_NAME
+            )
     paths.append(exe_dir / POINTER_NAME)
     paths.append(exe_dir.parent / POINTER_NAME)
     return paths
 
 
-def _pointer_write_paths(
-    exe_dir: Path, environ: dict | None, injected: bool
-) -> list[Path]:
-    """写选择的位置：只写 APPDATA，exe 旁边不生成任何 txt。"""
-    env = environ if environ is not None else (os.environ if not injected else {})
-    appdata = env.get("APPDATA") if env else None
-    if appdata:
-        return [Path(appdata) / APP_FOLDER_NAME / POINTER_NAME]
-    userprofile = env.get("USERPROFILE") if env else None
-    if userprofile:
-        return [
-            Path(userprofile)
-            / "AppData"
-            / "Roaming"
-            / APP_FOLDER_NAME
-            / POINTER_NAME
-        ]
-    return []
-
-
-def _read_saved_home(
+def _read_old_home(
     exe_dir: Path, environ: dict | None, injected: bool
 ) -> Path | None:
-    """读上次选择的文件夹；不存在/已被移动就返回 None 重新选。"""
+    """读旧版选择记录指向的旧家目录；不存在就返回 None。"""
     for pointer in _pointer_paths(exe_dir, environ, injected):
         try:
             raw = pointer.read_text(encoding="utf-8-sig").strip().strip('"')
@@ -118,68 +85,16 @@ def _read_saved_home(
             home = home.resolve()
         except OSError:
             continue
-        if home.is_dir() and home.name != _MAIN_FOLDER_NAME:
+        if home.is_dir():
             return home
     return None
 
 
-def _save_home_pointer(
-    exe_dir: Path, home: Path, environ: dict | None, injected: bool
-) -> Path | None:
-    """把选择只写到 APPDATA 记录，下次直接认，exe 旁边不生成 txt。"""
-    written = None
-    for pointer in _pointer_write_paths(exe_dir, environ, injected):
-        try:
-            pointer.parent.mkdir(parents=True, exist_ok=True)
-            pointer.write_text(str(home) + "\n", encoding="utf-8-sig")
-            written = written or pointer
-        except OSError:
-            continue
-    return written
-
-
-def normalize_selected_home(selected: Path | str) -> Path:
-    """把用户在选择框里选的文件夹，认成点击版的家目录。
-
-    - 选原先那个「抖音下载器点击版」文件夹：直接用它；
-    - 选它的上一级（里面已有这个文件夹）：用里面的那个；
-    - 选里面已有 Volume 的文件夹：直接用它，不另建；
-    - 选到 Volume 本身：用它的上一级；
-    - 选其他位置：在所选位置里面用/建「抖音下载器点击版」。
-    主聊天版「抖音下载器」文件夹不能选，免得两套文件串在一起。
-    """
-    path = Path(selected).expanduser()
-    try:
-        path = path.resolve()
-    except OSError:
-        pass
-    if path.name == _MAIN_FOLDER_NAME:
-        raise ValueError(
-            "这是主聊天版的「抖音下载器」文件夹，不能选它。"
-            "请选择原先的「抖音下载器点击版」文件夹，或它的上一级。"
-        )
-    if path.name == "Volume":
-        path = path.parent
-        if path.name == _MAIN_FOLDER_NAME:
-            raise ValueError(
-                "这是主聊天版的「抖音下载器」文件夹，不能选它。"
-                "请选择原先的「抖音下载器点击版」文件夹，或它的上一级。"
-            )
-        return path
-    if path.name == APP_FOLDER_NAME:
-        return path
-    nested = path / APP_FOLDER_NAME
-    if nested.is_dir():
-        return nested
-    if (path / "Volume").is_dir():
-        return path
-    return nested
-
-
 def _prepare_home(home: Path) -> Path:
-    """建好所选文件夹并确认能写；不能写就报错让用户重选。"""
-    home.mkdir(parents=True, exist_ok=True)
-    probe = home / ".抖音下载器-写入测试.tmp"
+    """建好 exe 旁边的 Volume 并确认能写。"""
+    volume = home / "Volume"
+    volume.mkdir(parents=True, exist_ok=True)
+    probe = volume / ".抖音下载器-写入测试.tmp"
     try:
         probe.write_text("ok", encoding="utf-8")
     finally:
@@ -190,43 +105,50 @@ def _prepare_home(home: Path) -> Path:
     return home
 
 
-def _default_chooser(initial_dir: Path) -> Path | None:
-    """第一次启动的选择框：先说清选什么，再让用户选文件夹。"""
-    import tkinter as tk
-    from tkinter import filedialog, messagebox
+def _migrate_old_volume(
+    exe_dir: Path, environ: dict | None, injected: bool, home: Path
+) -> dict:
+    """exe 旁边没有 Volume 时，把旧家目录的设置和记录拷过来。
 
-    root = tk.Tk()
-    root.withdraw()
+    只拷 settings.json 和下载记录 db，只读旧的、不删旧的、
+    不覆盖已有的；拷不到也不报错。返回结果供界面日志用。
+    """
+    result = {
+        "found": False,
+        "already_valid": False,
+        "message": "",
+        "diagnostic_path": "",
+        "home": str(home),
+        "target": str(home / "Volume" / "settings.json"),
+        "backup_path": "",
+    }
     try:
-        messagebox.showinfo(
-            "第一次启动：选择文件夹",
-            "请选择原先那个「抖音下载器点击版」文件夹，"
-            "选它的上一级也可以。\n\n"
-            "程序不会再自己在桌面生成文件夹；"
-            "选好后会记住，下次直接用这个文件夹。",
-            parent=root,
-        )
-        chosen = filedialog.askdirectory(
-            parent=root,
-            title="选择「抖音下载器点击版」文件夹，或它的上一级",
-            initialdir=str(initial_dir),
-            mustexist=True,
-        )
-    finally:
-        root.destroy()
-    return Path(chosen) if chosen else None
-
-
-def _show_selection_warning(message: str) -> None:
-    import tkinter as tk
-    from tkinter import messagebox
-
-    root = tk.Tk()
-    root.withdraw()
+        old_home = _read_old_home(exe_dir, environ, injected)
+    except Exception:
+        old_home = None
+    if old_home is None:
+        return result
     try:
-        messagebox.showwarning("这个文件夹不能用", message, parent=root)
-    finally:
-        root.destroy()
+        if old_home.resolve() == home.resolve():
+            return result
+    except OSError:
+        return result
+    old_volume = old_home / "Volume"
+    volume = home / "Volume"
+    for name in ("settings.json", DB_NAME):
+        source = old_volume / name
+        dest = volume / name
+        if dest.exists() or not source.is_file():
+            continue
+        try:
+            shutil.copy2(source, dest)
+        except OSError:
+            continue
+    settings = _read_settings(volume / "settings.json")
+    if settings and _cookie_has_session(settings.get("cookie")):
+        result["found"] = True
+        result["message"] = "已把旧文件夹的设置和下载记录拷过来，不用重新填 Cookie。"
+    return result
 
 
 def app_home(
@@ -234,18 +156,14 @@ def app_home(
     desktop: Path | None = None,
     user_home: Path | None = None,
     environ: dict | None = None,
-    chooser=None,
-    selected_home: Path | str | None = None,
 ) -> Path:
-    """程序生成文件的家目录：用户第一次启动时自己选的文件夹。
+    """程序生成文件的家目录：exe 所在目录（纯便携）。
 
-    选择只记在 APPDATA 里，exe 旁边不生成位置 txt；下次启动
-    直接用，exe 换位置也认；记的文件夹被移动/删除了，就重新
-    让用户选。读取兼容 exe 旁边/上一级的旧位置文件。
-    取消选择时抛 AppHomeSelectionCancelled，绝不在桌面自动生成。
-    exe_dir / desktop / user_home / environ / chooser /
-    selected_home 可注入（测试用）。源码直接跑时返回仓库根目录。
-    桌面位置只用来找旧 Cookie，不再决定家目录放哪。
+    Volume 就在 exe 旁边；没有就新建，并按旧版 APPDATA 选择
+    记录一次性拷旧设置/记录过来。不弹选文件夹框，不写
+    APPDATA，不生成位置 txt。exe_dir / desktop / user_home /
+    environ 可注入（测试用；桌面位置只供手动找回 Cookie）。
+    源码直接跑时返回仓库根目录。
     """
     global _cached_home, _last_exe_dir, _last_desktop_candidates
     global _last_cookie_result
@@ -254,8 +172,6 @@ def app_home(
         or desktop is not None
         or user_home is not None
         or environ is not None
-        or chooser is not None
-        or selected_home is not None
     )
     if not injected:
         if not getattr(sys, "frozen", False):
@@ -264,60 +180,26 @@ def app_home(
             return _cached_home
     if exe_dir is None:
         exe_dir = Path(sys.executable).resolve().parent
-    exe_dir = Path(exe_dir)
-    desktop_candidates = _desktop_candidates(
+    home = Path(exe_dir)
+    had_volume = (home / "Volume").is_dir()
+    home = _prepare_home(home)
+    if had_volume:
+        result = {
+            "found": False,
+            "already_valid": False,
+            "message": "",
+            "diagnostic_path": "",
+            "home": str(home),
+            "target": str(home / "Volume" / "settings.json"),
+            "backup_path": "",
+        }
+    else:
+        # 迁移失败也不能让程序打不开，里面每一步都自己兜底。
+        result = _migrate_old_volume(home, environ, injected, home)
+    _last_exe_dir = home
+    _last_desktop_candidates = _desktop_candidates(
         desktop, user_home, environ, injected
     )
-
-    home: Path | None = None
-    remember = False
-    if selected_home is not None:
-        home = Path(selected_home).expanduser()
-        if home.name == _MAIN_FOLDER_NAME:
-            raise ValueError("不能把主聊天版「抖音下载器」文件夹选作点击版文件夹。")
-        if home.name == "Volume":
-            home = home.parent
-        home = _prepare_home(home)
-        remember = True
-    else:
-        home = _read_saved_home(exe_dir, environ, injected)
-        if home is not None:
-            try:
-                home = _prepare_home(home)
-                # 刷新 APPDATA 记录（旧位置文件只读不写）
-                remember = True
-            except OSError:
-                home = None
-        if home is None:
-            interactive = chooser is None and not injected
-            while True:
-                if chooser is not None:
-                    chosen = chooser(exe_dir)
-                elif interactive:
-                    chosen = _default_chooser(exe_dir)
-                else:
-                    chosen = None
-                if not chosen:
-                    raise AppHomeSelectionCancelled(
-                        "没有选择文件夹，程序没有在桌面自动生成文件夹。"
-                    )
-                try:
-                    home = _prepare_home(normalize_selected_home(chosen))
-                    break
-                except (ValueError, OSError) as error:
-                    if not interactive:
-                        raise
-                    _show_selection_warning(
-                        f"{error}\n\n请重新选择一个能写入的文件夹。"
-                    )
-            remember = True
-
-    if remember:
-        _save_home_pointer(exe_dir, home, environ, injected)
-    # 迁移/补 Cookie 失败也不能让程序打不开，里面每一步都自己兜底。
-    result = _migrate_old_settings(exe_dir, desktop_candidates, home)
-    _last_exe_dir = exe_dir
-    _last_desktop_candidates = desktop_candidates
     _last_cookie_result = result
     if not injected:
         _cached_home = home
@@ -325,7 +207,7 @@ def app_home(
 
 
 def last_cookie_result() -> dict | None:
-    """最近一次启动自动补 Cookie 的结果（界面日志用）。"""
+    """最近一次启动迁移旧设置的结果（界面日志用）。"""
     return _last_cookie_result
 
 
@@ -336,11 +218,12 @@ def recover_cookie(
     user_home: Path | None = None,
     environ: dict | None = None,
 ) -> dict:
-    """手动「自动找回 Cookie」：立刻重新搜索并补，返回结果。
+    """手动「自动找回 Cookie」：重新搜索旧位置并补，返回结果。
 
     结果含 found（这次补上了）/ already_valid（本来就好）/
-    message（大白话）/ diagnostic_path（诊断日志在哪）。
-    只补 Cookie，来源只读；已有带 sessionid_ss 的绝不覆盖。
+    message（大白话）/ diagnostic_path（诊断日志在哪，exe
+    旁边）。只补 Cookie，来源只读；已有带 sessionid_ss 的
+    绝不覆盖。不写 APPDATA、不写桌面。
     """
     global _last_cookie_result
     injected = (
@@ -353,7 +236,7 @@ def recover_cookie(
     if home is None:
         home = _cached_home or app_home()
     if exe_dir is None:
-        exe_dir = _last_exe_dir or Path(sys.executable).resolve().parent
+        exe_dir = _last_exe_dir or home
     if desktop is not None or user_home is not None or environ is not None:
         desktop_candidates = _desktop_candidates(
             desktop, user_home, environ, injected
@@ -363,14 +246,18 @@ def recover_cookie(
     else:
         desktop_candidates = _desktop_candidates(None, None, None, False)
     try:
-        home.mkdir(parents=True, exist_ok=True)
+        (home / "Volume").mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
     try:
-        old_homes = _old_homes(exe_dir, desktop_candidates, home)
+        old_homes = _old_homes(
+            Path(exe_dir), desktop_candidates, home, environ, injected
+        )
     except Exception:
         old_homes = []
-    result = _fill_missing_cookies(exe_dir, desktop_candidates, old_homes, home)
+    result = _fill_missing_cookies(
+        Path(exe_dir), desktop_candidates, old_homes, home
+    )
     _last_cookie_result = result
     return result
 
@@ -383,10 +270,9 @@ def _desktop_candidates(
 ) -> list[Path]:
     """所有可能的桌面位置，按可信顺序排，去重。
 
-    顺序：注入/Windows 已知文件夹桌面 → 用户目录 Desktop/桌面
-    → OneDrive 环境变量下的 Desktop/桌面 → 用户目录
-    OneDrive*/Desktop。测试注入了 desktop 时不去碰真实用户
-    目录，除非同时注入了 user_home/environ。
+    只供手动找回 Cookie 时只读搜索。顺序：注入/Windows 已知
+    文件夹桌面 → 用户目录 Desktop/桌面 → OneDrive 环境变量
+    下的 Desktop/桌面 → 用户目录 OneDrive*/Desktop。
     """
     candidates: list[Path] = []
 
@@ -463,21 +349,19 @@ def _known_folder_desktop() -> Path | None:
 
 
 def _old_homes(
-    exe_dir: Path, desktop_candidates: list[Path], home: Path
+    exe_dir: Path,
+    desktop_candidates: list[Path],
+    home: Path,
+    environ: dict | None = None,
+    injected: bool = False,
 ) -> list[Path]:
-    """点击版自己的旧设置可能待的地方：exe 旁边的
-    「抖音下载器点击版」文件夹、exe 旁边散落的 Volume
-    （点击版旧版就是这样）、exe 上一级、各个桌面上散落的。
-    每一项是“装着 Volume 的那一层”，和目标相同的跳过。
-
-    主聊天版的「抖音下载器」文件夹永远不在这里：哪怕 exe
-    就放在它里面，也不能把它的 Volume 搬走或合并进来，
-    它只作补 Cookie 的只读来源（见 _fill_missing_cookies）。
-    """
+    """旧设置可能待的地方（手动找回 Cookie 只读搜索用）：
+    旧版 APPDATA 记录指向的家目录、桌面上的旧点击版文件夹。
+    每一项是“装着 Volume 的那一层”，和目标相同的跳过。"""
     homes: list[Path] = []
-    named = exe_dir if exe_dir.name == APP_FOLDER_NAME else exe_dir / APP_FOLDER_NAME
+    raw: list[Path | None] = [_read_old_home(exe_dir, environ, injected)]
+    raw.extend(d / APP_FOLDER_NAME for d in desktop_candidates)
     home_resolved = home.resolve()
-    raw = [named, exe_dir, exe_dir.parent, *desktop_candidates]
     for candidate in raw:
         if candidate is None:
             continue
@@ -485,42 +369,9 @@ def _old_homes(
             resolved = candidate.resolve()
         except OSError:
             continue
-        if resolved.name == _MAIN_FOLDER_NAME:
-            continue
         if resolved != home_resolved and resolved not in homes:
             homes.append(resolved)
     return homes
-
-
-def _migrate_old_settings(
-    exe_dir: Path, desktop_candidates: list[Path], home: Path
-) -> dict:
-    """把点击版旧位置的设置搬/合并进自己的文件夹，不覆盖已有。
-
-    settings.json 的真实位置是 <家目录>/Volume/settings.json。
-    搬完之后，只要点击版自己的 Cookie 还没填好（空的或没有
-    sessionid_ss），就去主聊天版文件夹和点击版旧位置找现成
-    Cookie 补上（每次启动都找）。已有带 sessionid_ss 的
-    绝不覆盖。返回补 Cookie 的结果（界面和诊断用）。
-    """
-    try:
-        old_homes = _old_homes(exe_dir, desktop_candidates, home)
-    except Exception:
-        old_homes = []
-    for old_home in old_homes:
-        # exe 旁边的「抖音下载器点击版」是本程序自己建的，整套可搬；
-        # 散落的文件夹要先认标记才搬。
-        trusted = old_home.name == APP_FOLDER_NAME
-        for name in _LEGACY_FOLDERS:
-            old = old_home / name
-            if not old.is_dir():
-                continue
-            if not trusted and not any(
-                (old / marker).exists() for marker in _LEGACY_MARKERS[name]
-            ):
-                continue
-            _merge_move(old, home / name)
-    return _fill_missing_cookies(exe_dir, desktop_candidates, old_homes, home)
 
 
 def _cookie_empty(value) -> bool:
@@ -571,10 +422,9 @@ def _cookie_sources(
 ) -> list[Path]:
     """找现成 Cookie 的地方，按优先顺序排，只读不写。
 
-    先点击版自己的旧位置，再各个桌面候选下的主聊天版
-    「抖音下载器」文件夹（含 settings.json 直接放在文件夹
-    根、桌面散落 Volume/设置）、exe 所在目录和上一级里的
-    主聊天版文件夹。目标自己的 settings.json 不算来源。
+    先旧家目录，再各个桌面候选下的旧点击版/主文件夹
+    （含 settings.json 直接放在文件夹根、桌面散落 Volume）。
+    目标自己的 settings.json 不算来源。
     """
     candidates: list[Path] = []
     for old_home in old_homes:
@@ -589,8 +439,6 @@ def _cookie_sources(
     for base in (exe_dir, exe_dir.parent):
         candidates.append(base / _MAIN_FOLDER_NAME / "Volume" / "settings.json")
         candidates.append(base / _MAIN_FOLDER_NAME / "settings.json")
-        candidates.append(base / "Volume" / "settings.json")
-        candidates.append(base / "settings.json")
 
     target = (home / "Volume" / "settings.json").resolve()
     sources: list[Path] = []
@@ -610,21 +458,21 @@ def _fill_missing_cookies(
     old_homes: list[Path],
     home: Path,
 ) -> dict:
-    """点击版 Cookie 没填好时，找现成 Cookie 补进自己的设置。
+    """手动找回：Cookie 没填好时，找现成 Cookie 补进自己的设置。
 
     判“没填好”看 sessionid_ss：空的、或有内容但没有登录
     标记的，都继续找；已有带标记的绝不覆盖。来源也只认带
     标记的，残缺的抄过来没用。cookie_tiktok 同理。只写这两
     项，其余设置原样保留；下载记录一条不抄。来源只读不写；
-    找不到不报错。过程写诊断日志（不记 Cookie 值）。
+    找不到不报错。诊断日志写在 exe 旁边（不记 Cookie 值）。
     """
     target = home / "Volume" / "settings.json"
     diagnostic_path = home / DIAGNOSTIC_NAME
     lines = [
-        "抖音下载器点击版 Cookie 诊断",
+        "抖音下载器便携版 Cookie 诊断",
         f"时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-        f"点击版文件夹：{home}",
-        f"点击版设置文件：{target}",
+        f"便携版文件夹（exe 所在目录）：{home}",
+        f"设置文件：{target}",
         f"exe 所在目录：{exe_dir}",
         "桌面候选位置："
         + ("；".join(str(d) for d in desktop_candidates) or "（没找到）"),
@@ -636,17 +484,17 @@ def _fill_missing_cookies(
         if current is None:
             target_unreadable = True
             current = {}
-            lines.append(f"点击版设置文件：读不懂（{read_status}）")
+            lines.append(f"设置文件：读不懂（{read_status}）")
         else:
             lines.append(
-                "点击版当前 Cookie："
+                "当前 Cookie："
                 + _cookie_state_label(current.get("cookie"))
                 + "；cookie_tiktok："
                 + _cookie_state_label(current.get("cookie_tiktok"))
             )
     else:
         current = {}
-        lines.append("点击版设置文件：还不存在")
+        lines.append("设置文件：还不存在")
 
     already_valid = _cookie_has_session(current.get("cookie"))
     missing = []
@@ -702,7 +550,7 @@ def _fill_missing_cookies(
 
     if already_valid:
         message = "Cookie 已经保存好了，不用重新填。"
-        lines.append("结果：点击版 Cookie 本来就有 sessionid_ss，没有覆盖。")
+        lines.append("结果：Cookie 本来就有 sessionid_ss，没有覆盖。")
     elif found:
         message = "找到现成 Cookie 并补上了，不用重新填。"
         lines.append("结果：已补上 Cookie（" + "、".join(found_keys) + "）。")
@@ -779,24 +627,6 @@ def _read_settings_with_status(path: Path) -> tuple[dict | None, str]:
 
 
 def _read_settings(path: Path) -> dict | None:
+    if not path.is_file():
+        return None
     return _read_settings_with_status(path)[0]
-
-
-def _merge_move(old: Path, new: Path) -> None:
-    """把 old 里的东西搬进 new，已有的不覆盖，搬空删掉 old。"""
-    try:
-        if old.resolve() == new.resolve():
-            return
-        new.mkdir(parents=True, exist_ok=True)
-        for child in list(old.iterdir()):
-            dest = new / child.name
-            try:
-                if child.is_dir() and dest.is_dir():
-                    _merge_move(child, dest)
-                elif not dest.exists():
-                    shutil.move(str(child), str(dest))
-            except OSError:
-                continue
-        old.rmdir()  # 没搬空（有重名留下的）就留着，不报错
-    except OSError:
-        pass

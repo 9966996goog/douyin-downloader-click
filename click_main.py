@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""抖音下载器 v5.8.1003 点击版入口：双击打开窗口，鼠标操作。
+"""抖音下载器 v5.8.1003 便携版入口：双击打开窗口，鼠标操作。
 
 下载逻辑与原版命令版完全相同（见 src/application/main_click.py
-说明）；第一次启动由用户选择原先的「抖音下载器点击版」文件夹
-（或它的上一级），之后记住选择，不再自己在桌面生成文件夹。
+说明）；纯便携：Volume 就在 exe 旁边，整个文件夹搬到哪都能用，
+不选文件夹、不写 APPDATA。
 """
 
 import sys
@@ -13,7 +13,7 @@ from pathlib import Path
 def _fix_frozen_locale() -> None:
     # PyInstaller 单文件把 locale 打包在临时目录里，而原版翻译
     # 模块按 exe 所在目录找 locale；指回打包目录，切换语言的
-    # 日志翻译才能找到。Volume 在用户选的文件夹里。
+    # 日志翻译才能找到。Volume 就在 exe 旁边。
     meipass = getattr(sys, "_MEIPASS", None)
     if not meipass:
         return
@@ -33,15 +33,11 @@ def _fix_frozen_locale() -> None:
 
 
 def main() -> None:
-    # 先让用户选文件夹，再导入引擎：引擎导入时就会认家目录，
-    # 顺序反了会在桌面自动生成文件夹（旧版的毛病）。
-    from src.app_paths import AppHomeSelectionCancelled, app_home
+    # 先定家目录（exe 所在目录，Volume 在 exe 旁边），再导入
+    # 引擎：引擎导入时就会认家目录。
+    from src.app_paths import app_home
 
-    try:
-        app_home()
-    except AppHomeSelectionCancelled:
-        # 用户取消选择：直接退出，不生成任何文件夹，也不报崩溃。
-        return
+    app_home()
     _fix_frozen_locale()
     from src.application.main_click import run_click
 
@@ -71,7 +67,7 @@ def _report_crash(error: BaseException) -> None:
         ctypes.windll.user32.MessageBoxW(
             None,
             "程序出错了，原因写在 exe 旁边的「抖音下载器-出错日志.txt」里。",
-            "抖音下载器 v5.8.1003 点击版",
+            "抖音下载器 v5.8.1003 便携版",
             0x10,
         )
     except Exception:

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""点击版界面（主版 v5.8.1003）：把命令菜单换成鼠标点击。
+"""便携版界面（主版 v5.8.1003）：把命令菜单换成鼠标点击。
 
 原版下载逻辑原封不动：本文件只做界面层的事——按钮、粘贴框、
 文件选择框、文字日志区。下载仍走原版 TikTok 引擎（只保留账号作品），
@@ -11,12 +11,10 @@
 文字输出原样显示在日志区（引擎以 server_mode=True 构造，关掉的
 只是富文本进度条的绘制，下载本身走同一条代码路径）。
 
-文件放在第一次启动时用户自己选的「抖音下载器点击版」
-文件夹里（src/app_paths.py）：可以选原先已有的那个，或它
-的上一级，选好后记住，程序不再自己在桌面生成文件夹。
-跟主聊天版完全分开；旧版在 exe 旁边生成的 Volume 会自动
-搬/合并进所选文件夹，不覆盖已有的。点击版 Cookie 为空时，
-每次启动都会从主聊天版/旧位置只补一份 Cookie 过来。
+纯便携（src/app_paths.py）：Volume 就在 exe 旁边，设置、
+Cookie、下载记录、默认下载全在里面，整个文件夹搬到哪都能
+用；不选文件夹、不写 APPDATA。exe 旁边没有 Volume 时新建，
+并按旧版选择记录一次性把旧设置/记录拷过来，不覆盖已有。
 """
 
 import asyncio
@@ -47,7 +45,7 @@ __all__ = [
 
 # 构建标识：窗口标题和启动日志都带上，用户一眼能确认
 # 开的是不是最新版，不会跟旧 exe 混淆
-BUILD_LABEL = "12月31日选文件夹版"
+BUILD_LABEL = "1月1日便携版"
 
 # 深色默认开；用户在设置页关掉后记住选择，下次按他的选择打开。
 THEMES = {
@@ -422,7 +420,7 @@ class ClickCore:
         API._web_progress_hook = None
 
     async def _skip_disclaimer(self) -> None:
-        # 点击版不弹免责声明：全新配置和老配置（Disclaimer=0）
+        # 便携版不弹免责声明：全新配置和老配置（Disclaimer=0）
         # 都直接视为已同意并写回，打开直接进主界面
         if not self.app.config.get("Disclaimer"):
             await self.app.database.update_config_data("Disclaimer", 1)
@@ -1142,7 +1140,7 @@ def run_click(core: ClickCore | None = None) -> None:
             root.tk.call("tk", "scaling", dpi / 72)
         except tk.TclError:
             pass
-    root.title(f"抖音下载器 v5.8.1003 点击版（{BUILD_LABEL}）")
+    root.title(f"抖音下载器 v5.8.1003 便携版（{BUILD_LABEL}）")
     screen_width = root.winfo_screenwidth()
     screen_height = root.winfo_screenheight()
     width, height = window_size(screen_width, screen_height)
@@ -1300,7 +1298,7 @@ def run_click(core: ClickCore | None = None) -> None:
     # ---------- 顶部 ----------
     header = ttk.Frame(root)
     header.pack(fill="x", padx=14, pady=(10, 2))
-    ttk.Label(header, text="抖音下载器 v5.8.1003 点击版", style="Title.TLabel").pack(
+    ttk.Label(header, text="抖音下载器 v5.8.1003 便携版", style="Title.TLabel").pack(
         side="left"
     )
     status_var = tk.StringVar(value="正在准备…")
