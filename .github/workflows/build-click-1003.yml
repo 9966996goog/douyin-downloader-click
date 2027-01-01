@@ -1,4 +1,4 @@
-name: 打包 v1003 点击版
+name: 打包 v1003 便携版
 
 on:
   workflow_dispatch:
@@ -32,7 +32,7 @@ jobs:
         shell: pwsh
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed --noupx
-          --name "抖音下载器-v1003点击版"
+          --name "抖音下载器-v1003便携版"
           --icon "static/images/DouK-Downloader.ico"
           --add-data "locale;locale"
           --add-data "static;static"
@@ -50,7 +50,7 @@ jobs:
       - name: 核对 exe
         shell: pwsh
         run: |
-          $exe = Get-Item "dist/抖音下载器-v1003点击版.exe"
+          $exe = Get-Item "dist/抖音下载器-v1003便携版.exe"
           Write-Host "字节数: $($exe.Length)"
           $head = [System.IO.File]::ReadAllBytes($exe.FullName)[0..1]
           if ($head[0] -ne 0x4D -or $head[1] -ne 0x5A) { throw "不是 PE 文件" }
@@ -60,53 +60,46 @@ jobs:
         run: |
           $desktop = [Environment]::GetFolderPath("Desktop")
           $clickHome = Join-Path $desktop "抖音下载器点击版"
-          $mainHome = Join-Path $desktop "抖音下载器"
           if (Test-Path $clickHome) { Remove-Item $clickHome -Recurse -Force }
-          if (Test-Path $mainHome) { Remove-Item $mainHome -Recurse -Force }
-          # 模拟用户把原文件夹放在别的盘：第一次启动选它，
-          # 这里把选择记录预置到 APPDATA（只写 APPDATA），
-          # 冒烟测试不弹选择框；桌面不该被自动生成点击版文件夹，
-          # exe 旁边也不该生成位置 txt。
-          $chosenHome = Join-Path $env:RUNNER_TEMP "chosen\抖音下载器点击版"
-          if (Test-Path $chosenHome) { Remove-Item $chosenHome -Recurse -Force }
-          # 预置用户实测的坑：点击版已有空 Cookie 设置（旧版打开
-          # 时建的），主聊天版有 Cookie、下载目录设置和下载记录
-          New-Item -ItemType Directory -Force (Join-Path $chosenHome "Volume") | Out-Null
-          '{"cookie": {"foo": "bar"}, "cookie_tiktok": "", "root": "C:/click-own"}' | Set-Content (Join-Path $chosenHome "Volume/settings.json") -Encoding UTF8
-          New-Item -ItemType Directory -Force (Join-Path $mainHome "Volume") | Out-Null
-          '{"cookie": "sessionid_ss=smoke-secret", "root": "C:/should-not-copy"}' | Set-Content (Join-Path $mainHome "Volume/settings.json") -Encoding UTF8
-          "main-db" | Set-Content (Join-Path $mainHome "Volume/DouK-Downloader.db") -Encoding UTF8
-          $downloadDir = Join-Path $env:USERPROFILE "Downloads"
-          New-Item -ItemType Directory -Force $downloadDir | Out-Null
-          $exeInDownloads = Join-Path $downloadDir "抖音下载器-v1003点击版.exe"
-          Copy-Item "dist/抖音下载器-v1003点击版.exe" $exeInDownloads -Force
+          # 纯便携冒烟：exe 放临时文件夹，旁边没有 Volume；
+          # APPDATA 里预置旧版选择记录指向旧家目录（有设置和记录），
+          # 第一次打开应自动在 exe 旁边建 Volume 并把旧设置/记录
+          # 拷过来，不弹选文件夹框、不往 APPDATA/桌面写东西。
+          $oldHome = Join-Path $env:RUNNER_TEMP "old\抖音下载器点击版"
+          if (Test-Path $oldHome) { Remove-Item $oldHome -Recurse -Force }
+          New-Item -ItemType Directory -Force (Join-Path $oldHome "Volume") | Out-Null
+          '{"cookie": "sessionid_ss=smoke-secret", "root": "C:/old-home"}' | Set-Content (Join-Path $oldHome "Volume/settings.json") -Encoding UTF8
+          "old-db" | Set-Content (Join-Path $oldHome "Volume/DouK-Downloader.db") -Encoding UTF8
           $appdataPointerDir = Join-Path $env:APPDATA "抖音下载器点击版"
           New-Item -ItemType Directory -Force $appdataPointerDir | Out-Null
-          $chosenHome | Set-Content (Join-Path $appdataPointerDir "抖音下载器点击版-文件夹位置.txt") -Encoding UTF8
-          $proc = Start-Process -FilePath $exeInDownloads -PassThru
+          $oldHome | Set-Content (Join-Path $appdataPointerDir "抖音下载器点击版-文件夹位置.txt") -Encoding UTF8
+          $appdataBefore = @(Get-ChildItem $appdataPointerDir -Recurse | ForEach-Object { $_.FullName })
+          $portableDir = Join-Path $env:RUNNER_TEMP "portable"
+          if (Test-Path $portableDir) { Remove-Item $portableDir -Recurse -Force }
+          New-Item -ItemType Directory -Force $portableDir | Out-Null
+          $exePath = Join-Path $portableDir "抖音下载器-v1003便携版.exe"
+          Copy-Item "dist/抖音下载器-v1003便携版.exe" $exePath -Force
+          $proc = Start-Process -FilePath $exePath -PassThru
           Start-Sleep -Seconds 12
           if ($proc.HasExited) {
-            $log = "dist/抖音下载器-出错日志.txt"
+            $log = Join-Path $portableDir "抖音下载器-出错日志.txt"
             if (Test-Path $log) { Get-Content $log }
             throw "exe 启动后自己退出了，退出码 $($proc.ExitCode)"
           }
-          if (Test-Path (Join-Path $downloadDir "Volume")) { throw "exe 旁边不该再有 Volume" }
-          if (Test-Path (Join-Path $downloadDir "抖音下载器点击版-文件夹位置.txt")) { throw "exe 旁边不该生成位置 txt" }
-          if (Test-Path (Join-Path $desktop "抖音下载器点击版-文件夹位置.txt")) { throw "桌面不该生成位置 txt" }
-          if (Test-Path $clickHome) { throw "不该再在桌面自动生成「抖音下载器点击版」文件夹" }
-          $volume = Join-Path $chosenHome "Volume"
-          if (-not (Test-Path $volume)) { throw "所选文件夹里没有 Volume" }
+          $volume = Join-Path $portableDir "Volume"
+          if (-not (Test-Path $volume)) { throw "Volume 没在 exe 旁边生成" }
           $settings = Get-Content (Join-Path $volume "settings.json") -Raw
-          if ($settings -notmatch "sessionid_ss=smoke-secret") { throw "点击版 Cookie 残缺时，没从主聊天版补上 Cookie" }
-          if ($settings -match "should-not-copy") { throw "不该抄主聊天版的下载目录设置" }
-          if ($settings -notmatch "click-own") { throw "点击版自己的下载目录设置被冲掉了" }
-          $diagnostic = Join-Path $chosenHome "Cookie诊断日志.txt"
-          if (-not (Test-Path $diagnostic)) { throw "没有生成 Cookie 诊断日志" }
-          $diagnosticText = Get-Content $diagnostic -Raw
-          if ($diagnosticText -match "smoke-secret") { throw "诊断日志里不该有 Cookie 值" }
-          if ($diagnosticText -notmatch "sessionid_ss") { throw "诊断日志没记 Cookie 状态" }
-          $mainDb = Get-Content (Join-Path $mainHome "Volume/DouK-Downloader.db") -Raw
-          if ($mainDb -notmatch "main-db") { throw "主聊天版的下载记录被动过了" }
+          if ($settings -notmatch "sessionid_ss=smoke-secret") { throw "旧设置没拷过来" }
+          if ($settings -notmatch "old-home") { throw "旧下载目录设置没拷过来" }
+          $db = Get-Content (Join-Path $volume "DouK-Downloader.db") -Raw
+          if ($db -notmatch "old-db") { throw "旧下载记录没拷过来" }
+          $oldDb = Get-Content (Join-Path $oldHome "Volume/DouK-Downloader.db") -Raw
+          if ($oldDb -notmatch "old-db") { throw "旧家目录的记录被动过了" }
+          if (Test-Path (Join-Path $portableDir "抖音下载器点击版-文件夹位置.txt")) { throw "exe 旁边不该生成位置 txt" }
+          if (Test-Path (Join-Path $desktop "抖音下载器点击版-文件夹位置.txt")) { throw "桌面不该生成位置 txt" }
+          if (Test-Path $clickHome) { throw "不该在桌面生成「抖音下载器点击版」文件夹" }
+          $appdataAfter = @(Get-ChildItem $appdataPointerDir -Recurse | ForEach-Object { $_.FullName })
+          if (Compare-Object $appdataBefore $appdataAfter) { throw "APPDATA 里不该新增文件" }
           Add-Type @"
           using System;
           using System.Collections.Generic;
@@ -134,17 +127,18 @@ jobs:
           }
           "@
           $pids = [System.Collections.Generic.HashSet[uint32]]::new()
-          Get-Process -Name "抖音下载器-v1003点击版" | ForEach-Object { [void]$pids.Add([uint32]$_.Id) }
+          Get-Process -Name "抖音下载器-v1003便携版" | ForEach-Object { [void]$pids.Add([uint32]$_.Id) }
           $titles = [WinList]::TitlesFor($pids)
           Write-Host "窗口标题: $($titles -join ' | ')"
           if ($titles | Where-Object { $_ -match "免责" }) { throw "启动时弹了免责声明" }
-          if (-not ($titles | Where-Object { $_ -match "抖音下载器 v5.8.1003 点击版（12月31日选文件夹版）" })) { throw "没看到带构建标识的主窗口" }
-          Write-Host "exe 正常打开，用的是用户选的文件夹，桌面没自动生成新文件夹，已有空 Cookie 设置也能自动补上，没弹免责声明"
+          if ($titles | Where-Object { $_ -match "选择文件夹" }) { throw "启动时弹了选文件夹框" }
+          if (-not ($titles | Where-Object { $_ -match "抖音下载器 v5.8.1003 便携版（1月1日便携版）" })) { throw "没看到带构建标识的主窗口" }
+          Write-Host "exe 正常打开，Volume 在 exe 旁边，旧设置/记录已拷过来，没弹选文件夹框，APPDATA 和桌面没新增东西"
           Stop-Process -Id $proc.Id -Force
 
       - name: 上传 exe
         uses: actions/upload-artifact@v4
         with:
-          name: click-1003-exe
-          path: dist/抖音下载器-v1003点击版.exe
+          name: click-1003-portable-exe
+          path: dist/抖音下载器-v1003便携版.exe
           if-no-files-found: error
